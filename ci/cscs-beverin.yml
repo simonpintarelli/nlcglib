@@ -6,6 +6,9 @@ stages:
   - build
   - test
 
+variables:
+  SLURM_RESERVATION: cscs
+
 .f7t-secrets:
   variables:
     F7T_URL: "https://api.cscs.ch/beverin/firecrest/v2"
