@@ -1,6 +1,7 @@
 #include "solver_state.h"
 
 #include <Kokkos_Core.hpp>
+#include <cstdlib>
 #include <iostream>
 #include <tuple>
 #include "free_energy.h"
@@ -15,6 +16,9 @@
 #include "utils/step_logger.h"
 #ifdef __NLCGLIB__MAGMA
 #include "la/magma.hpp"
+#endif
+#ifdef __USE_OPENMP
+#include <omp.h>
 #endif
 
 namespace nlcglib {
@@ -343,6 +347,13 @@ initialize()
 #endif
 #ifdef __NLCGLIB__MAGMA
   nlcg_init_magma();
+#endif
+#if defined(__USE_OPENMP) && defined(KMP_VERSION_MAJOR)
+  // Idle libomp threads spin for 200 ms by default. If BLAS or the calling code use libgomp, they
+  // take the cores from its threads. Keep the setting if the user has chosen one.
+  if (!std::getenv("KMP_BLOCKTIME") && !std::getenv("OMP_WAIT_POLICY")) {
+    kmp_set_blocktime(0);
+  }
 #endif
   Kokkos::initialize(args);
 }
