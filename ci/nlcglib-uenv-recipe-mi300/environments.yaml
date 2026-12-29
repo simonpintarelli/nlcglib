@@ -1,13 +1,14 @@
 nlcglib-env:
   compiler: [gcc]
   network:
-      mpi: cray-mpich@9.1.0+rocm
+      mpi: cray-mpich@9.2.1+rocm
       specs: [ 'libfabric +rocm' ]
   unify: true
   specs:
   - nlcglib+rocm+tx
   - kokkos@5+serial
-  - hip@7.2.3 ^mesa
+  - hip@7.14.0 ^mesa
+  - python@3.12
   variants:
   - amdgpu_target=gfx942
   - amdgpu_target_sram_ecc=gfx942

@@ -14,13 +14,13 @@ spack -e ./spack-env config add 'include:[/user-environment/config]'
 
 spack -e ./spack-env config add "packages:all:variants:[amdgpu_target=${ROCM_ARCH},amdgpu_target_sram_ecc=${ROCM_ARCH},+rocm]"
 # TODO: update once this is has changed upstream
-# spack -e ./spack-env config add "packages:all:providers:mpi:[cray-mpich@9.1.0+rocm]"
+# spack -e ./spack-env config add "packages:all:providers:mpi:[cray-mpich@9.2.1+rocm]"
 
 # keep -Werror instead of spack stripping it (SPEC sets cxxflags=-Werror for nlcglib)
 spack -e ./spack-env config add "config:flags:keep_werror:all"
 
 spack -e ./spack-env add $SPEC
-spack -e ./spack-env add cray-mpich@9.1.0+rocm
+spack -e ./spack-env add cray-mpich@9.2.1+rocm
 
 # build nlcglib from source
 spack -e ./spack-env develop -p $PWD nlcglib@develop
