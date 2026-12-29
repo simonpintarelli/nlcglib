@@ -350,14 +350,14 @@ allreduce(KokkosDVector<T, ARGS...>& C, const Communicator& comm)
 {
   typename KokkosDVector<T, ARGS...>::storage_t::execution_space ex;
   ex.fence();
-#ifdef __NLCGLIB___GPU_DIRECT
+#ifdef __NLCGLIB__GPU_DIRECT
   auto C_ptr = C.array().data();
   int m = C.map().nrows();
   int n = C.map().ncols();
-  if (C.array().stride(0) != 1) {
+  if (static_cast<int>(C.array().stride(0)) != 1) {
     throw std::runtime_error("allreduce, expected stride(0) == 1");
   }
-  if (C.array().stride(1) != m) {
+  if (static_cast<int>(C.array().stride(1)) != m) {
     throw std::runtime_error("allreduce, expected stride(1) == ncols");
   }
 
