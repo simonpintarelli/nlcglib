@@ -83,6 +83,8 @@ class Nlcglib(CMakePackage, CudaPackage, ROCmPackage):
     with when("+rocm"):
         variant("magma", default=True, description="Use magma eigenvalue solver (AMDGPU)")
         depends_on("magma+rocm", when="+magma")
+        for arch in ROCmPackage.amdgpu_targets:
+            depends_on(f"magma amdgpu_target={arch}", when=f"+magma amdgpu_target={arch}")
         depends_on("kokkos+rocm")
         depends_on("rocblas")
         depends_on("rocsolver")
