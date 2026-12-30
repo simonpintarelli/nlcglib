@@ -3,6 +3,9 @@
 // #include <rocblas.h>
 // #include <rocsolver.h>
 
+#include <cmath>
+#include <stdexcept>
+#include <string>
 #include "la/cblas.hpp"
 #include "la/dvector.hpp"
 #include "la/lapack_cpu.hpp"
@@ -19,7 +22,16 @@
 namespace nlcglib {
 
 #ifdef __NLCGLIB__ROCM
-/// Hermitian eigenvalue problem CUDA
+/// The solvers can return NaN with info = 0.
+inline void
+check_eigenvalues(const double* w, int n)
+{
+  for (int i = 0; i < n; ++i) {
+    if (!std::isfinite(w[i])) throw std::runtime_error("eigh: eigenvalues are not finite");
+  }
+}
+
+/// Hermitian eigenvalue problem, on the host or with MAGMA for large matrices
 template <class T, class LAYOUT, class... KOKKOS>
 std::enable_if_t<std::is_same<typename KokkosDVector<T, LAYOUT, KOKKOS...>::storage_t::memory_space,
                               Kokkos::HIPSpace>::value,
@@ -29,65 +41,39 @@ eigh(KokkosDVector<T, LAYOUT, KOKKOS...>& U,
      const KokkosDVector<T, LAYOUT, KOKKOS...>& S)
 {
   if (U.map().is_local() && S.map().is_local()) {
-    deep_copy(U, S);
+    const int n = U.map().ncols();
+    auto w_host = Kokkos::create_mirror_view(w);
 
-    // int n = U.map().nrows();
-    // int lda = U.array().stride(1);
-
-    auto w_host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), w);
-    auto S_host = create_mirror_view_and_copy(Kokkos::HostSpace(), S);
-
-    auto U_host = empty_like()(S_host);
-
-    // eigh(U_host, w_host, S_host);
-
-    {
-      int lda = U_host.array().stride(1);
-      int n = U_host.map().ncols();
-      Kokkos::deep_copy(U_host.array(), S_host.array());
-      LAPACKE_zheevd(
-          LAPACK_COL_MAJOR,                                                /* matrix layout */
-          'V',                                                             /* jobz */
-          'U',                                                             /* uplot */
-          n,                                                               /* matrix size */
-          reinterpret_cast<lapack_complex_double*>(U_host.array().data()), /* Complex double */
-          lda,                                                             /* lda */
-          w_host.data()                                                    /* eigenvalues */
-      );
+#ifdef __NLCGLIB__MAGMA
+    if (n >= magma_eigh_min_size) {
+      deep_copy(U, S);
+      zheevd_magma(n, U.array().data(), U.array().stride(1), w_host.data());
+      check_eigenvalues(w_host.data(), n);
+      Kokkos::deep_copy(w, w_host);
+      return;
     }
-    // cblas::zheevd<typename T>
-    // performance of Hermitian eigensolver in rocm is bad! use magma instead.
-    // zheevd_magma(n, U.array().data(), lda, w_host.data());
+#endif
+    // rocsolver_zheevd returns NaN eigenvectors without an error (ROCm 7.14), use LAPACK.
+    auto U_host = create_mirror_view_and_copy(Kokkos::HostSpace(), S);
+    lapack_int info =
+        LAPACKE_zheevd(LAPACK_COL_MAJOR,                                                /* layout */
+                       'V',                                                             /* jobz */
+                       'U',                                                             /* uplo */
+                       n,                                                               /* size */
+                       reinterpret_cast<lapack_complex_double*>(U_host.array().data()), /* A */
+                       U_host.array().stride(1),                                        /* lda */
+                       w_host.data() /* eigenvalues */
+        );
+    if (info != 0) {
+      throw std::runtime_error("LAPACKE_zheevd failed with " + std::to_string(info));
+    }
+    check_eigenvalues(w_host.data(), n);
     Kokkos::deep_copy(w, w_host);
     deep_copy(U, U_host);
-    // rocm::heevd(rocblas_evect::rocblas_evect_original, rocblas_fill::rocblas_fill_upper, n,
-    // U.array().data(), lda, w.data());
   } else {
     throw std::runtime_error("distributed eigh not implemented");
   }
 }
-
-/// stores result in RHS, after the call A will contain the cholesky factorization of a
-template <class T, class LAYOUT, class... KOKKOS>
-std::enable_if_t<std::is_same<typename KokkosDVector<T, LAYOUT, KOKKOS...>::storage_t::memory_space,
-                              Kokkos::HIPSpace>::value>
-cholesky(KokkosDVector<T, LAYOUT, KOKKOS...>& A)
-{
-  if (A.map().is_local()) {
-    // first call potrf
-    int n = A.map().nrows();
-    int lda = A.array().stride(1);
-    auto ptr_A = A.array().data();
-    // auto uplo = rocblas_fill::rocblas_fill_upper;
-    // int info_potrf;
-    // rocm::potrf(uplo, n, ptr_A, lda, info_potrf);
-
-    zpotrf_magma(n, ptr_A, lda);
-  } else {
-    throw std::runtime_error("distributed cholesky not implemented");
-  }
-}
-
 
 /// stores result in RHS, after the call A will contain the cholesky factorization of a
 template <class T, class LAYOUT, class... KOKKOS>

@@ -4,92 +4,92 @@
 #include <magma_types.h>
 #include <magma_v2.h>
 #include <Kokkos_Core.hpp>
+#include <algorithm>
 #include <complex>
+#include <cstdint>
+#include <limits>
+#include <memory>
 #include <stdexcept>
+#include <string>
 
-#define TESTING_CHECK(err)                                    \
-  do {                                                        \
-    magma_int_t err_ = (err);                                 \
-    if (err_ != 0) {                                          \
-      fprintf(stderr,                                         \
-              "Error: %s\nfailed at %s:%d: error %lld: %s\n", \
-              #err,                                           \
-              __FILE__,                                       \
-              __LINE__,                                       \
-              (long long)err_,                                \
-              magma_strerror(err_));                          \
-      exit(1);                                                \
-    }                                                         \
-  } while (0)
+namespace {
+
+void
+check(magma_int_t err, const char* what)
+{
+  if (err != 0) {
+    throw std::runtime_error(std::string(what) + " failed with " + std::to_string(err) + ": " +
+                             magma_strerror(err));
+  }
+}
+
+/// Workspace size as magma_int_t, which has 32 bits unless MAGMA is built with ILP64.
+magma_int_t
+checked_size(std::int64_t size)
+{
+  if (size > std::numeric_limits<magma_int_t>::max()) {
+    throw std::runtime_error("zheevd_magma: the workspace size overflows magma_int_t");
+  }
+  return static_cast<magma_int_t>(size);
+}
+
+}  // namespace
 
 
 void
 nlcg_init_magma()
 {
-  TESTING_CHECK(magma_init());
-  // magma_print_environment();
+  // counts its calls, so MAGMA can be used elsewhere in the same process
+  check(magma_init(), "magma_init");
 }
 
 
 void
 nlcg_finalize_magma()
 {
-  TESTING_CHECK(magma_finalize());
+  check(magma_finalize(), "magma_finalize");
 }
 
 template <class COMPLEX>
 void
 zheevd_magma(int n, COMPLEX* dA, int lda, double* w)
 {
-  // allocate workspace arrays according to magma doxygen
-  const int magma_align = 32;
-  magmaDoubleComplex* wA;  // workspace array
-  int ldwa = magma_roundup(lda, magma_align);
-  magma_zmalloc_pinned(&wA, n * ldwa);
+  // Sizes from the documentation of magma_zheevd_gpu. Only dA is on the device: w and the workspace
+  // arrays wA, work, rwork and iwork are passed to LAPACK and have to be host memory.
+  const std::int64_t n64 = n;
+  const std::int64_t nb = magma_get_zhetrd_nb(n);
+  const magma_int_t lwork = checked_size(std::max(n64 + n64 * nb, 2 * n64 + n64 * n64));
+  const magma_int_t lrwork = checked_size(1 + 5 * n64 + 2 * n64 * n64);
+  const magma_int_t liwork = checked_size(3 + 5 * n64);
+  const magma_int_t ldwa = std::max(1, n);
 
-  magmaDoubleComplex* work;
-  int nb = magma_get_zhetrd_nb(n);
-  int lwork = std::max(n + n * nb, 2 * n + n * n);
-  magma_zmalloc(&work, n);
+  // not initialized: LAPACK and MAGMA write before they read
+  std::unique_ptr<magmaDoubleComplex[]> wA(new magmaDoubleComplex[std::size_t(ldwa) * n]);
+  std::unique_ptr<magmaDoubleComplex[]> work(new magmaDoubleComplex[lwork]);
+  std::unique_ptr<double[]> rwork(new double[lrwork]);
+  std::unique_ptr<magma_int_t[]> iwork(new magma_int_t[liwork]);
 
-  double* rwork;
-  int lrwork = 1 + 5 * n + 2 * n * n;
-  magma_dmalloc(&rwork, lrwork);
+  // dA may still be written by kernels on other streams (Kokkos, rocBLAS)
+  Kokkos::fence("nlcglib::zheevd_magma");
 
-  int* iwork;
-  int liwork = 3 + 5 * n;
-  magma_imalloc(&iwork, liwork);
-
-  int info{0};
-
-  // ref:
-  // https://icl.utk.edu/projectsfiles/magma/doxygen/group__magma__heevd.html#ga841519bd19ba04630758ffda31bc1cbb
-  magma_zheevd_gpu(magma_vec_t::MagmaVec,
-                   magma_uplo_t::MagmaLower,
+  magma_int_t info{0};
+  // Upper, as the LAPACK version of eigh
+  magma_zheevd_gpu(MagmaVec,
+                   MagmaUpper,
                    n,
-                   reinterpret_cast<magmaDoubleComplex_ptr>(
-                       dA),  // overwritten, if info=0, A contains the eigenvalues
+                   reinterpret_cast<magmaDoubleComplex_ptr>(dA),
                    lda,
-                   w,                                               // eigenvalues
-                   reinterpret_cast<magmaDoubleComplex_ptr>(wA),    // workspace
-                   ldwa,                                            //
-                   reinterpret_cast<magmaDoubleComplex_ptr>(work),  // work (complex)
+                   w,
+                   wA.get(),
+                   ldwa,
+                   work.get(),
                    lwork,
-                   rwork,  // work real
+                   rwork.get(),
                    lrwork,
-                   iwork,  // work intenger
+                   iwork.get(),
                    liwork,
                    &info);
-
-  if (info != 0) {
-    throw std::runtime_error("magma_zheevd_gpu failed, error=" + std::to_string(info));
-  }
-
-  magma_free_pinned(wA);
-  magma_free(work);
-
-  magma_free(rwork);
-  magma_free(iwork);
+  check(info, "magma_zheevd_gpu");
 }
 
 template void
@@ -101,13 +101,10 @@ template <class COMPLEX>
 void
 zpotrf_magma(int n, COMPLEX* dA, int lda)
 {
-  int info{-1};
-  magma_zpotrf_gpu(
-      magma_uplo_t::MagmaLower, n, reinterpret_cast<magmaDoubleComplex_ptr>(dA), lda, &info);
-
-  if (info != 0) {
-    throw std::runtime_error("magma_zpotrf_gpu failed with " + std::to_string(info));
-  }
+  Kokkos::fence("nlcglib::zpotrf_magma");
+  magma_int_t info{-1};
+  magma_zpotrf_gpu(MagmaUpper, n, reinterpret_cast<magmaDoubleComplex_ptr>(dA), lda, &info);
+  check(info, "magma_zpotrf_gpu");
 }
 
 template void
@@ -120,8 +117,9 @@ template <class COMPLEX>
 void
 zpotrs_magma(int n, int nrhs, COMPLEX* dA, int lda, COMPLEX* dB, int ldb)
 {
-  int info{-1};
-  magma_zpotrs_gpu(magma_uplo_t::MagmaLower,
+  Kokkos::fence("nlcglib::zpotrs_magma");
+  magma_int_t info{-1};
+  magma_zpotrs_gpu(MagmaUpper,
                    n,
                    nrhs,
                    reinterpret_cast<magmaDoubleComplex_ptr>(dA),
@@ -129,10 +127,7 @@ zpotrs_magma(int n, int nrhs, COMPLEX* dA, int lda, COMPLEX* dB, int ldb)
                    reinterpret_cast<magmaDoubleComplex_ptr>(dB),
                    ldb,
                    &info);
-
-  if (info != 0) {
-    throw std::runtime_error("magma_zpotrs_gpu failed with " + std::to_string(info));
-  }
+  check(info, "magma_zpotrs_gpu");
 }
 
 template void
