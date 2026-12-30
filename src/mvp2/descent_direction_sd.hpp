@@ -55,11 +55,11 @@ descent_direction_sd<memspc_t>::exec_spc(
   auto hij = inner_()(x, hx, wk);
   auto cgx = sinv(hx);
   auto sx = s(x);
-  auto sxhij = transform_alloc(sx, hij, 1.0);
+  auto sxhij = transform_alloc(sx, hij, 1.0 / wk);
   // compute contravairant gradient Sinv(Hx) - X * Hij
   // 10.1016/j.cpc.2005.07.011 Eq 3.
   // cgx <- 1.0*cgx - x*hij
-  transform(cgx, Kokkos::complex(1.0), Kokkos::complex(-1.0), x, hij);
+  transform(cgx, Kokkos::complex(1.0), Kokkos::complex(-1.0 / wk), x, hij);
   // covariant gradient
   auto gx = local::gradx()(sx, hx, f, sxhij, wk);
 
@@ -73,7 +73,7 @@ descent_direction_sd<memspc_t>::exec_spc(
   // apply minus 1
   scale(cgx, cgx, -1);
   scale(g_eta, g_eta, -1);
-  return std::make_tuple(fr, gx, g_eta);
+  return std::make_tuple(fr, cgx, g_eta);
 }
 
 
