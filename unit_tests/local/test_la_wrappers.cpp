@@ -1,7 +1,11 @@
 #include <gtest/gtest.h>
 #include <Kokkos_Core.hpp>
+#include <cmath>
 #include <iomanip>
 #include <iostream>
+#include <random>
+#include <string>
+#include <vector>
 #include "constants.hpp"
 #include "la/dvector.hpp"
 #include "la/lapack.hpp"
@@ -265,6 +269,112 @@ TYPED_TEST(LinAlg, EigHermitian)
   auto VhV = inner_()(V, V);
   EXPECT_LT(max_dev_from_identity(to_host(VhV)), 1e-12) << "V^H V != I";
 }
+
+/// Hermitian matrices which are difficult for eigensolvers, or which occur in the solver.
+/// rocsolver_zheevd (ROCm 7.14) returns NaN for the identity, with info = 0.
+template <class memspace>
+cmatrix_t<memspace>
+hermitian_matrix(const std::string &kind, int n)
+{
+  auto A = make_matrix<memspace>(n, n);
+  auto h = Kokkos::create_mirror(A.array());
+  std::uniform_real_distribution<double> unif(-1, 1);
+  std::mt19937 gen(n);
+  // overlap: identity + small matrix, dense: random, blocks: block diagonal
+  const double scale = kind == "overlap" ? 1e-7 : (kind == "dense" || kind == "blocks" ? 1 : 0);
+  for (int j = 0; j < n; ++j) {
+    for (int i = 0; i <= j; ++i) {
+      double s = (kind == "blocks" && i / 10 != j / 10) ? 0 : scale;
+      complex_double z(s * unif(gen), i == j ? 0 : s * unif(gen));
+      if (i == j) z += kind == "degenerate" ? i % 3 : 1;
+      h(i, j) = z;
+      h(j, i) = Kokkos::conj(z);
+    }
+  }
+  if (kind == "degenerate") {
+    // Q diag(0, 1, 2, 0, 1, ...) Q^H with the reflection Q = 1 - 2 v v^H / |v|^2, v = (1, ..., 1)
+    std::vector<double> d(n);
+    double sum = 0;
+    for (int i = 0; i < n; ++i) sum += d[i] = i % 3;
+    for (int j = 0; j < n; ++j)
+      for (int i = 0; i < n; ++i)
+        h(i, j) = (i == j ? d[i] : 0) - 2 * (d[i] + d[j]) / n + 4 * sum / (double(n) * n);
+  }
+  Kokkos::deep_copy(A.array(), h);
+  return A;
+}
+
+/// max |A V - V diag(w)|, and max |V^H V - 1|, both NaN safe
+template <class memspace>
+void
+check_eigenpairs(const cmatrix_t<memspace> &A,
+                 const cmatrix_t<memspace> &V,
+                 const Kokkos::View<double *, memspace> &w)
+{
+  const int n = A.map().ncols();
+  auto AV = to_host(transform_alloc(A, V));
+  auto Vh = to_host(V);
+  auto wh = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), w);
+  double res = 0;
+  bool finite = true;
+  for (int j = 0; j < n; ++j) {
+    finite = finite && std::isfinite(wh(j));
+    // ascending up to rounding, MAGMA can swap degenerate eigenvalues in the last digits
+    if (j > 0) EXPECT_LE(wh(j - 1), wh(j) + 1e-12);
+    for (int i = 0; i < n; ++i) {
+      const double r = Kokkos::abs(AV(i, j) - wh(j) * Vh(i, j));
+      finite = finite && std::isfinite(r);
+      res = std::max(res, r);
+    }
+  }
+  EXPECT_TRUE(finite);
+  EXPECT_LT(res, 1e-11);
+  EXPECT_LT(max_dev_from_identity(to_host(inner_()(V, V))), 1e-11);
+}
+
+#ifdef __NLCGLIB__MAGMA
+TEST(Magma, Zheevd)
+{
+  using space = Kokkos::HIPSpace;
+  for (int n : {1, 2, 66, 100, 128, 129, 200, 300}) {
+    for (std::string kind : {"identity", "overlap", "degenerate", "blocks", "dense"}) {
+      SCOPED_TRACE(kind + ", n = " + std::to_string(n));
+      auto A = hermitian_matrix<space>(kind, n);
+      auto V = A.copy();
+      Kokkos::View<double *, Kokkos::HostSpace> w_host("w", n);
+      zheevd_magma(n, V.array().data(), V.array().stride(1), w_host.data());
+      Kokkos::View<double *, space> w("w", n);
+      Kokkos::deep_copy(w, w_host);
+      check_eigenpairs<space>(A, V, w);
+    }
+  }
+}
+
+TEST(Magma, PotrfPotrs)
+{
+  using space = Kokkos::HIPSpace;
+  for (int n : {1, 20, 200, 1100}) {
+    SCOPED_TRACE("n = " + std::to_string(n));
+    auto A = hermitian_matrix<space>("overlap", n);
+    auto L = A.copy();
+    auto X = A.copy();
+    zpotrf_magma(n, L.array().data(), L.array().stride(1));
+    zpotrs_magma(
+        n, n, L.array().data(), L.array().stride(1), X.array().data(), X.array().stride(1));
+    EXPECT_LT(max_dev_from_identity(to_host(X)), 1e-11);
+  }
+}
+
+/// A failure has to throw, not to exit
+TEST(Magma, PotrfNotPositiveDefinite)
+{
+  using space = Kokkos::HIPSpace;
+  const int n = 50;
+  auto A = make_matrix<space>(n, n);
+  Kokkos::deep_copy(A.array(), complex_double(0));
+  EXPECT_THROW(zpotrf_magma(n, A.array().data(), A.array().stride(1)), std::runtime_error);
+}
+#endif
 
 /// diag(make_diag(x)) == x, off-diagonal entries are zero
 TYPED_TEST(LinAlg, DiagRoundtrip)
