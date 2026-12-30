@@ -31,8 +31,10 @@ public:
   /// Evaluate and retain a trial; return its step for the line search.
   double evaluate(double step);
   void discard_trial();
-  /// Commit the last accepted trial and update the conjugate direction.
-  std::pair<slope_t, slope_t> accept(slope_t fr);
+  /// Commit the last evaluated trial. The search direction still belongs to the previous state.
+  void accept();
+  /// Update the conjugate direction after accept().
+  std::pair<slope_t, slope_t> conjugated(slope_t fr);
 
   double get_F() const;
   double get_entropy() const;

@@ -172,8 +172,8 @@ struct solver_state::Impl
   mvector<double> wk;
   mvector<host_matrix_t> X, Hx, z_x, z_eta, ul;
   mvector<host_real_matrix_t> eta;
-  // Retain the initial chemical potential used by the existing restart paths.
-  double initial_mu;
+  // Chemical potential of the current state, i.e. of ek and fn.
+  double mu;
   geodesic_result trial;
   double trial_mu;
 };
@@ -206,11 +206,11 @@ solver_state::initialize_orbitals()
   s.ek = s.energy.get_ek();
   s.wk = s.energy.get_wk();
   auto mu_fn = s.energy.occupations(s.ek);
-  s.initial_mu = std::get<0>(mu_fn);
+  s.mu = std::get<0>(mu_fn);
   // Non-const lvalue assignment only evaluates existing mvector keys.
   s.fn = std::move(std::get<1>(mu_fn));
   auto X0 = s.energy.get_X();
-  s.energy.compute(X0, s.fn, s.ek, s.initial_mu);
+  s.energy.compute(X0, s.fn, s.ek, s.mu);
   s.Hx = copy_orbitals(s.energy.get_HX());
   s.X = copy_orbitals(s.energy.get_X());
 }
@@ -230,7 +230,7 @@ solver_state::restarted()
 {
   auto& s = *impl;
   auto [slope, z_x, z_eta] =
-      s.direction.restarted(s.X, s.ek, s.fn, s.Hx, s.wk, s.initial_mu, s.S, s.P, s.energy);
+      s.direction.restarted(s.X, s.ek, s.fn, s.Hx, s.wk, s.mu, s.S, s.P, s.energy);
   s.z_x = std::move(z_x);
   s.z_eta = std::move(z_eta);
   return slope;
@@ -240,8 +240,8 @@ slope_t
 solver_state::restarted_sd()
 {
   auto& s = *impl;
-  auto [slope, z_x, z_eta] = s.direction.restarted_sd(
-      s.X, s.ek, s.fn, s.Hx, s.wk, s.initial_mu, s.S, s.Sinv, s.P, s.energy);
+  auto [slope, z_x, z_eta] =
+      s.direction.restarted_sd(s.X, s.ek, s.fn, s.Hx, s.wk, s.mu, s.S, s.Sinv, s.P, s.energy);
   s.z_x = std::move(z_x);
   s.z_eta = std::move(z_eta);
   return slope;
@@ -266,21 +266,28 @@ solver_state::discard_trial()
   impl->trial = geodesic_result{};
 }
 
-std::pair<slope_t, slope_t>
-solver_state::accept(slope_t fr)
+void
+solver_state::accept()
 {
   auto& s = *impl;
   s.ek = std::get<0>(s.trial);
   s.ul = std::get<1>(s.trial);
   s.X = std::get<2>(s.trial);
+  s.mu = s.trial_mu;
   s.eta = diagonal_matrix(s.ek);
   s.fn = s.energy.get_fn();
   s.Hx = copy_orbitals(s.energy.get_HX());
+  discard_trial();
+}
+
+std::pair<slope_t, slope_t>
+solver_state::conjugated(slope_t fr)
+{
+  auto& s = *impl;
   auto [next_fr, slope, z_x, z_eta] = s.direction.conjugated(
-      fr, s.X, s.ek, s.fn, s.Hx, s.z_x, s.z_eta, s.ul, s.wk, s.trial_mu, s.S, s.P, s.energy);
+      fr, s.X, s.ek, s.fn, s.Hx, s.z_x, s.z_eta, s.ul, s.wk, s.mu, s.S, s.P, s.energy);
   s.z_x = std::move(z_x);
   s.z_eta = std::move(z_eta);
-  discard_trial();
   return {next_fr, slope};
 }
 

@@ -206,18 +206,19 @@ nlcg_us(execution_backend backend,
       continue;
     }
 
+    if (!ls_result) {
+      throw std::runtime_error("Unhandled line-search error occured.");
+    }
+
+    solver.accept();
     if (cg_iter % restart == 0) {
       log_restart(cg_iter, restart);
       slope = solver.restarted();
       fr = slope;
       state = cg_state::pSD;
-    }
-
-    if (ls_result) {
-      std::tie(fr, slope) = solver.accept(fr);
-      state = cg_state::CG;
     } else {
-      throw std::runtime_error("Unhandled line-search error occured.");
+      std::tie(fr, slope) = solver.conjugated(fr);
+      state = cg_state::CG;
     }
   }
   return info;
