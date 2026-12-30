@@ -332,7 +332,23 @@ check_eigenpairs(const cmatrix_t<memspace> &A,
   EXPECT_LT(max_dev_from_identity(to_host(inner_()(V, V))), 1e-11);
 }
 
+/// n = 100 and 200: MAGMA (if used) calls only LAPACK up to n = 128
+TYPED_TEST(LinAlg, EigHermitianMatrices)
+{
+  for (int n : {1, 2, 66, 100, 200}) {
+    for (std::string kind : {"identity", "overlap", "degenerate", "blocks", "dense"}) {
+      SCOPED_TRACE(kind + ", n = " + std::to_string(n));
+      auto A = hermitian_matrix<TypeParam>(kind, n);
+      auto V = make_matrix<TypeParam>(n, n);
+      Kokkos::View<double *, TypeParam> w("w", n);
+      eigh(V, w, A);
+      check_eigenpairs<TypeParam>(A, V, w);
+    }
+  }
+}
+
 #ifdef __NLCGLIB__MAGMA
+/// The MAGMA wrapper itself, eigh uses it only for large matrices
 TEST(Magma, Zheevd)
 {
   using space = Kokkos::HIPSpace;
@@ -348,6 +364,18 @@ TEST(Magma, Zheevd)
       check_eigenpairs<space>(A, V, w);
     }
   }
+}
+
+/// eigh above the size from which it uses MAGMA
+TEST(Magma, EighLarge)
+{
+  using space = Kokkos::HIPSpace;
+  const int n = magma_eigh_min_size;
+  auto A = hermitian_matrix<space>("overlap", n);
+  auto V = make_matrix<space>(n, n);
+  Kokkos::View<double *, space> w("w", n);
+  eigh(V, w, A);
+  check_eigenpairs<space>(A, V, w);
 }
 
 TEST(Magma, PotrfPotrs)
