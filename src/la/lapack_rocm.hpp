@@ -71,28 +71,6 @@ eigh(KokkosDVector<T, LAYOUT, KOKKOS...>& U,
 template <class T, class LAYOUT, class... KOKKOS>
 std::enable_if_t<std::is_same<typename KokkosDVector<T, LAYOUT, KOKKOS...>::storage_t::memory_space,
                               Kokkos::HIPSpace>::value>
-cholesky(KokkosDVector<T, LAYOUT, KOKKOS...>& A)
-{
-  if (A.map().is_local()) {
-    // first call potrf
-    int n = A.map().nrows();
-    int lda = A.array().stride(1);
-    auto ptr_A = A.array().data();
-    // auto uplo = rocblas_fill::rocblas_fill_upper;
-    // int info_potrf;
-    // rocm::potrf(uplo, n, ptr_A, lda, info_potrf);
-
-    zpotrf_magma(n, ptr_A, lda);
-  } else {
-    throw std::runtime_error("distributed cholesky not implemented");
-  }
-}
-
-
-/// stores result in RHS, after the call A will contain the cholesky factorization of a
-template <class T, class LAYOUT, class... KOKKOS>
-std::enable_if_t<std::is_same<typename KokkosDVector<T, LAYOUT, KOKKOS...>::storage_t::memory_space,
-                              Kokkos::HIPSpace>::value>
 solve_sym(KokkosDVector<T, LAYOUT, KOKKOS...>& A, KokkosDVector<T, LAYOUT, KOKKOS...>& RHS)
 {
   auto A_host = create_mirror_view_and_copy(Kokkos::HostSpace(), A);
