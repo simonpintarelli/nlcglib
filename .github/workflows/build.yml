@@ -154,6 +154,10 @@ jobs:
 
       - name: Run tests (CPU only)
         if: matrix.use_cuda == 'OFF'
+        env:
+          # the container runs as root, which mpiexec of Open MPI refuses by default
+          OMPI_ALLOW_RUN_AS_ROOT: 1
+          OMPI_ALLOW_RUN_AS_ROOT_CONFIRM: 1
         run: ctest --test-dir build --output-on-failure
 
       - name: Install and build a consumer after relocation
