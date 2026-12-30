@@ -114,8 +114,7 @@ class Nlcglib(CMakePackage, CudaPackage, ROCmPackage):
         ]
 
         if self.spec.satisfies("@1.4.4:"):
-            self.define_from_variant("BUILD_SHARED_LIBS", "shared"),
-
+            options.append(self.define_from_variant("BUILD_SHARED_LIBS", "shared"))
 
         if self.spec.satisfies("^[virtuals=lapack] intel-oneapi-mkl"):
             mkl_mapper = {
