@@ -359,7 +359,8 @@ TEST(Magma, PotrfPotrs)
     auto L = A.copy();
     auto X = A.copy();
     zpotrf_magma(n, L.array().data(), L.array().stride(1));
-    zpotrs_magma(n, n, L.array().data(), L.array().stride(1), X.array().data(), X.array().stride(1));
+    zpotrs_magma(
+        n, n, L.array().data(), L.array().stride(1), X.array().data(), X.array().stride(1));
     EXPECT_LT(max_dev_from_identity(to_host(X)), 1e-11);
   }
 }
