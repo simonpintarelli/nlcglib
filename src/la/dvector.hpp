@@ -348,9 +348,11 @@ template <class T, class... ARGS>
 void
 allreduce(KokkosDVector<T, ARGS...>& C, const Communicator& comm)
 {
-  typename KokkosDVector<T, ARGS...>::storage_t::execution_space ex;
-  ex.fence();
 #ifdef __NLCGLIB__GPU_DIRECT
+  // MPI reads the device memory directly, thus C must be complete. It is computed by
+  // cublas/rocblas, which don't use the stream of the Kokkos execution space: fencing the execution
+  // space instance does not wait for them, a global fence does.
+  Kokkos::fence("nlcglib::allreduce");
   auto C_ptr = C.array().data();
   int m = C.map().nrows();
   int n = C.map().ncols();
@@ -363,6 +365,8 @@ allreduce(KokkosDVector<T, ARGS...>& C, const Communicator& comm)
 
   comm.allreduce(C_ptr, m * n, mpi_op::sum);
 #else
+  typename KokkosDVector<T, ARGS...>::storage_t::execution_space ex;
+  ex.fence();
   auto C_h = create_mirror_view_and_copy(Kokkos::HostSpace(), C);
   auto C_ptr = C_h.array().data();
   int m = C_h.map().nrows();
